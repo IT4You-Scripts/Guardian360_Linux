@@ -65,6 +65,11 @@ snip() {
   printf '%s' "${1:-}" | tr '\n\r' '  ' | cut -c1-"${2:-300}" | sed -E 's/ +$//' 
 }
 
+# Final de um texto, em uma linha (o e2fsck termina com o resumo "X files, Y blocks")
+snip_end() {
+  printf '%s' "${1:-}" | tr '\n\r' '  ' | sed -E 's/ +$//' | tail -c "${2:-300}" | sed -E 's/^ +//'
+}
+
 # Impressão final mínima no console
 final_ok() {
   echo "OK: $1"
@@ -737,19 +742,19 @@ repair_mnt_filesystems() {
     mode="$FSCK_BIN -p -f"
 
     out1="$("$FSCK_BIN" -p -f "$dev" 2>&1)"; rc1=$?
-    log INFO "FS_REPAIR: $mode $dev -> rc=$rc1 | $(snip "$out1")"
+    log INFO "FS_REPAIR: $mode $dev -> rc=$rc1 | $(snip_end "$out1")"
     # Ainda ocupado mesmo depois de soltar as cópias: solta de novo e tenta mais uma vez
     if (( rc1 == 8 )) && [[ "$LIBERAR_NS" == "1" ]] && grep -qiE 'in use|busy' <<< "$out1"; then
       log WARNING "FS_REPAIR: $dev ainda ocupado após a liberação; liberando de novo e tentando mais uma vez"
       release_private_mounts "$mp"
       sleep 3
       out1="$("$FSCK_BIN" -p -f "$dev" 2>&1)"; rc1=$?
-      log INFO "FS_REPAIR: $mode $dev (nova tentativa) -> rc=$rc1 | $(snip "$out1")"
+      log INFO "FS_REPAIR: $mode $dev (nova tentativa) -> rc=$rc1 | $(snip_end "$out1")"
     fi
     if (( (rc1 & 4) != 0 )); then
       mode="$FSCK_BIN -p -f + $FSCK_BIN -y -f"
       out2="$("$FSCK_BIN" -y -f "$dev" 2>&1)"; rc2=$?
-      log INFO "FS_REPAIR: $FSCK_BIN -y -f $dev -> rc=$rc2 | $(snip "$out2")"
+      log INFO "FS_REPAIR: $FSCK_BIN -y -f $dev -> rc=$rc2 | $(snip_end "$out2")"
     fi
 
     log INFO "FS_REPAIR: mount $mp"
@@ -771,10 +776,10 @@ repair_mnt_filesystems() {
     if (( (rcall & (8 | 16 | 32 | 128)) != 0 )); then
       if grep -qiE 'busy|in use|mounted' <<< "$out1 $out2"; then
         status="FAIL_FSCK_BUSY"
-        details="fsck não rodou: dispositivo ocupado (rc=$rcall): $(snip "$out1 $out2" 200)"
+        details="fsck não rodou: dispositivo ocupado (rc=$rcall): $(snip_end "$out1 $out2" 200)"
       else
         status="FAIL_FSCK_OPERROR"
-        details="fsck retornou erro operacional (rc=$rcall): $(snip "$out1 $out2" 200)"
+        details="fsck retornou erro operacional (rc=$rcall): $(snip_end "$out1 $out2" 200)"
       fi
     elif (( (rc2 & 4) != 0 )); then
       status="FAIL_FSCK_UNCORRECTED"
