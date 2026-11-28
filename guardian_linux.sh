@@ -4,8 +4,10 @@
 # - Cliente via parâmetro: -Cliente "Nome"
 # - Varre automaticamente mounts em /mnt
 # - Reparo OFFLINE em ext2/3/4: umount -> e2fsck/fsck -> mount
-#   (só quando necessário: sistema de arquivos não "clean" ou última checagem
-#    mais antiga que FSCK_FORCE_DAYS dias; 0 = sempre)
+#   (por padrão em TODA execução; com FSCK_FORCE_DAYS > 0 só quando o sistema de
+#    arquivos não está "clean" ou a última checagem é mais antiga que esse prazo)
+# - Solta cópias PRIVADAS do ponto de montagem mantidas por outros serviços
+#   (ex.: jitterentropy-rngd no Debian 12), que impedem o fsck ("is in use")
 # - Para Samba e CrashPlan antes do fsck e volta depois
 # - NÃO imprime nada durante a execução no console
 # - No FINAL, imprime apenas: API OK/FAIL (HTTP/curl_rc)
@@ -13,9 +15,9 @@
 #
 # Configuração opcional por servidor: /root/guardian/guardian_linux.conf
 #   (precisa ser do root e sem permissão de escrita para grupo/outros)
-#   FSCK_FORCE_DAYS=30        # dias entre checagens forçadas (0 = toda execução)
-#   LIBERAR_NS=0              # 1 = soltar cópias PRIVADAS do ponto de montagem
-#                             #     em outros espaços de montagem antes do fsck
+#   FSCK_FORCE_DAYS=0         # 0 = checa toda execução (padrão); N = só se o disco
+#                             #     não estiver clean ou a última checagem tiver N dias ou mais
+#   LIBERAR_NS=1              # 1 = soltar cópias privadas do ponto de montagem (padrão); 0 = não
 #   RETENCAO_JSON_DIAS=365    # apaga JSONs locais mais antigos que isso
 # =============================================================================
 # NOTA: sem 'set -e' de propósito (evita saídas silenciosas em caso de erro)
@@ -40,8 +42,8 @@ CP_DIR="/usr/local/crashplan"
 PROC_ROOT="/proc"
 
 # Valores padrão (podem ser trocados pelo arquivo de configuração)
-FSCK_FORCE_DAYS=30
-LIBERAR_NS=0
+FSCK_FORCE_DAYS=0
+LIBERAR_NS=1
 RETENCAO_JSON_DIAS=365
 LOG_MAX_BYTES=5242880
 LOG_KEEP_LINES=20000
@@ -60,7 +62,7 @@ log() {
 
 # Trecho curto e em uma linha de um texto (para log/detalhes)
 snip() {
-  printf '%s' "${1:-}" | tr '\n\r' '  ' | cut -c1-"${2:-300}"
+  printf '%s' "${1:-}" | tr '\n\r' '  ' | cut -c1-"${2:-300}" | sed -E 's/ +$//' 
 }
 
 # Impressão final mínima no console
@@ -109,8 +111,8 @@ load_conf() {
   fi
   # shellcheck disable=SC1090
   source "$CONF_FILE" 2>/dev/null || log WARNING "CONF: erro ao ler $CONF_FILE"
-  [[ "$FSCK_FORCE_DAYS" =~ ^[0-9]+$ ]] || FSCK_FORCE_DAYS=30
-  [[ "$LIBERAR_NS" =~ ^[01]$ ]] || LIBERAR_NS=0
+  [[ "$FSCK_FORCE_DAYS" =~ ^[0-9]+$ ]] || FSCK_FORCE_DAYS=0
+  [[ "$LIBERAR_NS" =~ ^[01]$ ]] || LIBERAR_NS=1
   [[ "$RETENCAO_JSON_DIAS" =~ ^[0-9]+$ ]] || RETENCAO_JSON_DIAS=365
   log INFO "CONF: carregado (FSCK_FORCE_DAYS=$FSCK_FORCE_DAYS LIBERAR_NS=$LIBERAR_NS RETENCAO_JSON_DIAS=$RETENCAO_JSON_DIAS)"
 }
@@ -726,7 +728,7 @@ repair_mnt_filesystems() {
       if [[ "$LIBERAR_NS" == "1" ]]; then
         release_private_mounts "$mp"
       else
-        log WARNING "FS_REPAIR: liberação desativada (LIBERAR_NS=0 em $CONF_FILE); o fsck deve falhar com 'dispositivo ocupado'"
+        log WARNING "FS_REPAIR: liberação desativada (LIBERAR_NS=0); para ativar, use LIBERAR_NS=1 em $CONF_FILE ou remova a linha; o fsck deve falhar com 'dispositivo ocupado'"
       fi
     fi
 
@@ -736,6 +738,14 @@ repair_mnt_filesystems() {
 
     out1="$("$FSCK_BIN" -p -f "$dev" 2>&1)"; rc1=$?
     log INFO "FS_REPAIR: $mode $dev -> rc=$rc1 | $(snip "$out1")"
+    # Ainda ocupado mesmo depois de soltar as cópias: solta de novo e tenta mais uma vez
+    if (( rc1 == 8 )) && [[ "$LIBERAR_NS" == "1" ]] && grep -qiE 'in use|busy' <<< "$out1"; then
+      log WARNING "FS_REPAIR: $dev ainda ocupado após a liberação; liberando de novo e tentando mais uma vez"
+      release_private_mounts "$mp"
+      sleep 3
+      out1="$("$FSCK_BIN" -p -f "$dev" 2>&1)"; rc1=$?
+      log INFO "FS_REPAIR: $mode $dev (nova tentativa) -> rc=$rc1 | $(snip "$out1")"
+    fi
     if (( (rc1 & 4) != 0 )); then
       mode="$FSCK_BIN -p -f + $FSCK_BIN -y -f"
       out2="$("$FSCK_BIN" -y -f "$dev" 2>&1)"; rc2=$?
