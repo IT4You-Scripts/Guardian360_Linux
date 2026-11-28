@@ -9,7 +9,8 @@
 # - No FINAL, imprime apenas: API OK/FAIL (HTTP/curl_rc)
 # - Tudo detalhado fica no LOG e no JSON local
 # =============================================================================
-set -euo pipefail
+# NOTA: Removido 'set -e' para evitar saídas silenciosas em caso de erro
+set -uo pipefail
 umask 077
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -18,14 +19,15 @@ API_URL="https://guardian.it4you.com.br/api/insert-linux"
 
 BASE_DIR="/root/guardian"
 LOG_FILE="$BASE_DIR/guardian_linux.log"
-LOCK_FILE="/root/guardian/guardian.lock"
+# LOCK_FILE removido - não mais necessário
 
 mkdir -p "$BASE_DIR"
 touch "$LOG_FILE"
 
-# Evita execução simultânea
-exec 9>"$LOCK_FILE"
-flock -n 9 || exit 0
+# LOCK REMOVIDO - estava causando travamentos
+# Se precisar reativar no futuro, descomente as linhas abaixo:
+# exec 9>"$LOCK_FILE"
+# flock -n 9 || exit 0
 
 # -------------------------
 # Logging (somente arquivo)
@@ -397,6 +399,18 @@ if [[ -x "/root/scripts/backup-fileserver.sh" ]]; then
 else
   log INFO "BACKUP_FILESERVER: script não encontrado/executável, pulando"
 fi
+
+# =============================================================================
+# Limpeza Mail e Journal
+# Objetivo: impedir crescimento de /var/mail e logs em Debian 10/12
+# =============================================================================
+truncate -s 0 /var/mail/root 2>/dev/null || true
+truncate -s 0 /var/mail/scanner 2>/dev/null || true
+truncate -s 0 /var/spool/mail/root 2>/dev/null || true
+truncate -s 0 /var/spool/mail/scanner 2>/dev/null || true
+apt-get clean 2>/dev/null || true
+journalctl --rotate 2>/dev/null || true
+journalctl --vacuum-size=500M 2>/dev/null || true
 
 # =============================================================================
 # REPARO AUTOMÁTICO OFFLINE em /mnt
