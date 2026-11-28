@@ -771,7 +771,7 @@ repair_mnt_filesystems() {
     # operacional (inclui "dispositivo ocupado") | 16 uso | 32 cancelado | 128 lib
     rcall=$(( rc1 | rc2 ))
     status="OK"
-    details="fsck concluído sem erros ($reason)"
+    details="fsck concluído sem erros - motivo da checagem: $reason"
 
     if (( (rcall & (8 | 16 | 32 | 128)) != 0 )); then
       if grep -qiE 'busy|in use|mounted' <<< "$out1 $out2"; then
@@ -785,7 +785,7 @@ repair_mnt_filesystems() {
       status="FAIL_FSCK_UNCORRECTED"
       details="erros permaneceram mesmo após -y (rc=$rc2)"
     elif (( (rcall & 3) != 0 )); then
-      details="fsck corrigiu erros automaticamente (rc=$rcall; $reason)"
+      details="fsck corrigiu erros automaticamente (rc=$rcall) - motivo da checagem: $reason"
     fi
 
     if [[ "$remount_ok" != "true" ]]; then
